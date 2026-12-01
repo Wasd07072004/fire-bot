@@ -12,7 +12,7 @@ ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
 
-# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite (С порядковым ID) ---
+# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite ---
 def init_db():
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
@@ -167,7 +167,7 @@ user_temp_data = {}
 
 def process_updates():
   offset = 0
-  print("Бот запущен с порядковыми номерами...")
+  print("Бот запущен и защищен от случайных команд...")
   while True:
     try:
       req = urllib.request.urlopen(
@@ -186,6 +186,24 @@ def process_updates():
           user_name = msg["from"].get("first_name", "Сотрудник")
           is_admin = user_id == ADMIN_ID
 
+          # Если пользователь написал команду /start, сбрасываем любой зависший ввод
+          if text.startswith("/"):
+            if text == "/start":
+              user_states[user_id] = None
+              user_temp_data.pop(user_id, None)
+              role_text = (
+                  "👑 Вы вошли как Администратор."
+                  if is_admin
+                  else "👤 Вы вошли как Сотрудник."
+              )
+              send_message(
+                  chat_id,
+                  f"Привет! Это бот учета объектов ТО.\n{role_text}\n\nВыберите"
+                  " действие:",
+                  reply_markup=get_main_keyboard(is_admin),
+              )
+            continue
+
           state = user_states.get(user_id)
 
           if state == "waiting_name":
@@ -194,7 +212,9 @@ def process_updates():
               user_states[user_id] = "waiting_note"
               send_message(
                   chat_id,
-                  f"Объект: <b>{text}</b>.\nТеперь введите <b>заметку/примечание</b> (например: <i>ключ у вахтера</i>) или отправьте точку <b>-</b> если заметка не нужна:",
+                  f"Объект: <b>{text}</b>.\nТеперь введите <b>заметку/примечание</b>"
+                  " (например: <i>ключ у вахтера</i>) или отправьте точку"
+                  " <b>-</b> если заметка не нужна:",
               )
             continue
 
@@ -226,18 +246,6 @@ def process_updates():
                 reply_markup=get_main_keyboard(is_admin),
             )
             continue
-
-          if text == "/start":
-            role_text = (
-                "👑 Вы вошли как Администратор."
-                if is_admin
-                else "👤 Вы вошли как Сотрудник."
-            )
-            send_message(
-                chat_id,
-                f"Привет! Это бот учета объектов ТО.\n{role_text}\n\nВыберите действие:",
-                reply_markup=get_main_keyboard(is_admin),
-            )
 
         elif "callback_query" in update:
           callback = update["callback_query"]
@@ -473,7 +481,7 @@ def process_updates():
                   [
                       {
                           "text": f"{icon} №{oid}: {inf['name']}",
-                      "callback_data": f"adm_obj_{oid}",
+                          "callback_data": f"adm_obj_{oid}",
                       }
                   ]
               )
