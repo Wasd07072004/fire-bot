@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 import os
+import sqlite3
 import threading
 import time
 import urllib.request
@@ -10,8 +11,68 @@ TOKEN = "9036430802:AAGKCu2zZiR6iRik3cuOr_xTNj8Zyj3oKnw"
 ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
-# База данных объектов
-objects_db = {}
+
+# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite ---
+def init_db():
+  conn = sqlite3.connect("objects.db")
+  cursor = conn.cursor()
+  cursor.execute("""
+        CREATE TABLE IF NOT EXISTS objects (
+            name TEXT PRIMARY KEY,
+            status TEXT,
+            user TEXT,
+            time TEXT
+        )
+    """)
+  conn.commit()
+  conn.close()
+
+
+init_db()
+
+
+def db_add_object(name, user_name):
+  conn = sqlite3.connect("objects.db")
+  cursor = conn.cursor()
+  cursor.execute(
+      "INSERT OR REPLACE INTO objects (name, status, user, time) VALUES"
+      " (?, ?, ?, ?)",
+      (name, "❌ Не сделано", user_name, "—"),
+  )
+  conn.commit()
+  conn.close()
+
+
+def db_update_status(name, status, time_str):
+  conn = sqlite3.connect("objects.db")
+  cursor = conn.cursor()
+  cursor.execute(
+      "UPDATE objects SET status = ?, time = ? WHERE name = ?",
+      (status, time_str, name),
+  )
+  conn.commit()
+  conn.close()
+
+
+def db_delete_object(name):
+  conn = sqlite3.connect("objects.db")
+  cursor = conn.cursor()
+  cursor.execute("DELETE FROM objects WHERE name = ?", (name,))
+  conn.commit()
+  conn.close()
+
+
+def db_get_all():
+  conn = sqlite3.connect("objects.db")
+  cursor = conn.cursor()
+  cursor.execute("SELECT name, status, user, time FROM objects")
+  rows = cursor.fetchall()
+  conn.close()
+  # Превращаем в привычный словарь для удобства
+  result = {}
+  for row in rows:
+    result[row[0]] = {"status": row[1], "user": row[2], "time": row[3]}
+  return result
 
 
 # --- ФЕЙКОВЫЙ ВЕБ-СЕРВЕР ДЛЯ RENDER ---
@@ -88,7 +149,7 @@ user_states = {}
 
 def process_updates():
   offset = 0
-  print("Бот запущен и слушает сообщения...")
+  print("Бот запущен и сохраняет данные в базу...")
   while True:
     try:
       req = urllib.request.urlopen(
@@ -109,15 +170,11 @@ def process_updates():
 
           if user_states.get(user_id) == "waiting_name":
             if text:
-              objects_db[text] = {
-                  "status": "❌ Не сделано",
-                  "user": user_name,
-                  "time": "—",
-              }
+              db_add_object(text, user_name)
               user_states[user_id] = None
               send_message(
                   chat_id,
-                  f"✅ Объект <b>{text}</b> успешно добавлен и ожидает выполнения!",
+                  f"✅ Объект <b>{text}</b> успешно добавлен и сохранен в базу!",
                   reply_markup=get_main_keyboard(is_admin),
               )
             continue
@@ -150,6 +207,8 @@ def process_updates():
             )
           except:
             pass
+
+          objects_db = db_get_all()
 
           if data == "add_object":
             user_states[user_id] = "waiting_name"
@@ -204,7 +263,7 @@ def process_updates():
             edit_message(
                 chat_id,
                 message_id,
-                "⚙️ <b>Панель управления:</b>\nВыберите объект, чтобы изменить статус или удалить его:",
+                "⚙️ <b>Панель управления:</b>\nВыберите объект, чтобы изменить статус или удалить:",
                 reply_markup={"inline_keyboard": buttons},
             )
 
@@ -261,26 +320,23 @@ def process_updates():
             current_time = datetime.now().strftime("%d.%m.%Y в %H:%M")
 
             if action == "done":
-              objects_db[obj_name]["status"] = "✅ Сделано"
-              objects_db[obj_name]["time"] = current_time
+              db_update_status(obj_name, "✅ Сделано", current_time)
             elif action == "progress":
-              objects_db[obj_name]["status"] = "🔄 В работе"
-              objects_db[obj_name]["time"] = "—"
+              db_update_status(obj_name, "🔄 В работе", "—")
             elif action == "todo":
-              objects_db[obj_name]["status"] = "❌ Не сделано"
-              objects_db[obj_name]["time"] = "—"
+              db_update_status(obj_name, "❌ Не сделано", "—")
 
+            updated_db = db_get_all()
             send_message(
                 chat_id,
-                f"Статус объекта <b>{obj_name}</b> изменен на: {objects_db[obj_name]['status']}",
+                f"Статус объекта <b>{obj_name}</b> изменен на:"
+                f" {updated_db[obj_name]['status']}",
             )
-            # Возвращаем админ-панель
+
             buttons = []
-            for name in objects_db.keys():
+            for name in updated_db.keys():
               icon = (
-                  "❌"
-                  if "Не сделано" in objects_db[name]["status"]
-                  else "🔄"
+                  "❌" if "Не сделано" in updated_db[name]["status"] else "🔄"
               )
               buttons.append(
                   [
@@ -303,21 +359,18 @@ def process_updates():
             if not is_admin:
               continue
             obj_name = data.replace("del_", "")
-            if obj_name in objects_db:
-              del objects_db[obj_name]
+            db_delete_object(obj_name)
 
             send_message(chat_id, f"🗑 Объект <b>{obj_name}</b> успешно удален.")
-            
-            # Возвращаем в панель управления
-            if not objects_db:
+
+            updated_db = db_get_all()
+            if not updated_db:
               send_message(chat_id, "📭 Список объектов пуст.")
               continue
             buttons = []
-            for name in objects_db.keys():
+            for name in updated_db.keys():
               icon = (
-                  "❌"
-                  if "Не сделано" in objects_db[name]["status"]
-                  else "🔄"
+                  "❌" if "Не сделано" in updated_db[name]["status"] else "🔄"
               )
               buttons.append(
                   [
