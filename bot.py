@@ -22,16 +22,16 @@ class DummyHandler(BaseHTTPRequestHandler):
     self.wfile.write(b"Bot is alive!")
 
   def log_message(self, format, *args):
-    pass # отключаем лишние логи веб-сервера
+    pass  # отключаем лишние логи веб-сервера
 
 
 def run_web_server():
   port = int(os.environ.get("PORT", 10000))
-  server = HTTPSServer(("0.0.0.0", port), DummyHandler)
+  server = HTTPServer(("0.0.0.0", port), DummyHandler)
   server.serve_forever()
 
 
-# Запускаем веб-сервер в отдельном потоке, чтобы он занимал порт для Render
+# Запускаем веб-сервер в отдельном потоке, чтобы занимать порт для Render
 threading.Thread(target=run_web_server, daemon=True).start()
 
 
