@@ -12,13 +12,14 @@ ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
 
-# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite ---
+# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite (С порядковым ID) ---
 def init_db():
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS objects (
-            name TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
             status TEXT,
             user TEXT,
             time TEXT,
@@ -36,37 +37,37 @@ def db_add_object(name, user_name, note=""):
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute(
-      "INSERT OR REPLACE INTO objects (name, status, user, time, note) VALUES"
-      " (?, ?, ?, ?, ?)",
+      "INSERT INTO objects (name, status, user, time, note) VALUES (?, ?, ?,"
+      " ?, ?)",
       (name, "❌ Не сделано", user_name, "—", note),
   )
   conn.commit()
   conn.close()
 
 
-def db_update_status(name, status, time_str):
+def db_update_status(obj_id, status, time_str):
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute(
-      "UPDATE objects SET status = ?, time = ? WHERE name = ?",
-      (status, time_str, name),
+      "UPDATE objects SET status = ?, time = ? WHERE id = ?",
+      (status, time_str, obj_id),
   )
   conn.commit()
   conn.close()
 
 
-def db_update_note(name, note):
+def db_update_note(obj_id, note):
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
-  cursor.execute("UPDATE objects SET note = ? WHERE name = ?", (note, name))
+  cursor.execute("UPDATE objects SET note = ? WHERE id = ?", (note, obj_id))
   conn.commit()
   conn.close()
 
 
-def db_delete_object(name):
+def db_delete_object(obj_id):
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
-  cursor.execute("DELETE FROM objects WHERE name = ?", (name,))
+  cursor.execute("DELETE FROM objects WHERE id = ?", (obj_id,))
   conn.commit()
   conn.close()
 
@@ -74,16 +75,18 @@ def db_delete_object(name):
 def db_get_all():
   conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
-  cursor.execute("SELECT name, status, user, time, note FROM objects")
+  cursor.execute("SELECT id, name, status, user, time, note FROM objects")
   rows = cursor.fetchall()
   conn.close()
   result = {}
   for row in rows:
-    result[row[0]] = {
-        "status": row[1],
-        "user": row[2],
-        "time": row[3],
-        "note": row[4] if row[4] else "—",
+    obj_id = row[0]
+    result[obj_id] = {
+        "name": row[1],
+        "status": row[2],
+        "user": row[3],
+        "time": row[4],
+        "note": row[5] if row[5] else "—",
     }
   return result
 
@@ -164,7 +167,7 @@ user_temp_data = {}
 
 def process_updates():
   offset = 0
-  print("Бот запущен с расширенным функционалом...")
+  print("Бот запущен с порядковыми номерами...")
   while True:
     try:
       req = urllib.request.urlopen(
@@ -213,13 +216,13 @@ def process_updates():
             continue
 
           elif state and state.startswith("editing_note_"):
-            obj_name = state.replace("editing_note_", "")
+            obj_id = int(state.replace("editing_note_", ""))
             note = "" if text == "-" else text
-            db_update_note(obj_name, note)
+            db_update_note(obj_id, note)
             user_states[user_id] = None
             send_message(
                 chat_id,
-                f"✅ Заметка для объекта <b>{obj_name}</b> обновлена!",
+                "✅ Заметка успешно обновлена!",
                 reply_markup=get_main_keyboard(is_admin),
             )
             continue
@@ -270,8 +273,8 @@ def process_updates():
                   reply_markup=get_main_keyboard(is_admin),
               )
             else:
-              text_msg = "<b>Все объекты ТО:</b>\n\nfor name, info in objects_db.items():"
-              for name, info in objects_db.items():
+              text_msg = "<b>Список объектов ТО:</b>\n\n"
+              for obj_id, info in objects_db.items():
                 time_info = (
                     f" <i>({info['time']})</i>" if info["time"] != "—" else ""
                 )
@@ -280,7 +283,7 @@ def process_updates():
                     if info["note"] != "—"
                     else ""
                 )
-                text_msg += f"• <b>{name}</b> — Статус: {info['status']}{time_info}{note_info}\n  ┗ <i>Добавил: {info['user']}</i>\n\n"
+                text_msg += f"<b>{obj_id}.</b> <b>{info['name']}</b> — Статус: {info['status']}{time_info}{note_info}\n  ┗ <i>Добавил: {info['user']}</i>\n\n"
               send_message(
                   chat_id, text_msg, reply_markup=get_main_keyboard(is_admin)
               )
@@ -299,13 +302,13 @@ def process_updates():
               )
             else:
               text_msg = "<b>⏳ Объекты в работе и не сделанные:</b>\n\n"
-              for name, info in todo_objects.items():
+              for obj_id, info in todo_objects.items():
                 note_info = (
                     f"\n  📝 <i>Заметка: {info['note']}</i>"
                     if info["note"] != "—"
                     else ""
                 )
-                text_msg += f"• <b>{name}</b> — Статус: {info['status']}{note_info}\n  ┗ <i>Добавил: {info['user']}</i>\n\n"
+                text_msg += f"<b>{obj_id}.</b> <b>{info['name']}</b> — Статус: {info['status']}{note_info}\n  ┗ <i>Добавил: {info['user']}</i>\n\n"
               send_message(
                   chat_id, text_msg, reply_markup=get_main_keyboard(is_admin)
               )
@@ -318,17 +321,17 @@ def process_updates():
               continue
 
             buttons = []
-            for name in objects_db.keys():
+            for obj_id, info in objects_db.items():
               icon = (
                   "❌"
-                  if "Не сделано" in objects_db[name]["status"]
-                  else ("🔄" if "В работе" in objects_db[name]["status"] else "✅")
+                  if "Не сделано" in info["status"]
+                  else ("🔄" if "В работе" in info["status"] else "✅")
               )
               buttons.append(
                   [
                       {
-                          "text": f"{icon} {name}",
-                          "callback_data": f"adm_obj_{name}",
+                          "text": f"{icon} №{obj_id}: {info['name']}",
+                          "callback_data": f"adm_obj_{obj_id}",
                       }
                   ]
               )
@@ -338,38 +341,40 @@ def process_updates():
             edit_message(
                 chat_id,
                 message_id,
-                "⚙️ <b>Панель управления:</b>\nВыберите объект:",
+                "⚙️ <b>Панель управления:</b>\nВыберите объект по номеру:",
                 reply_markup={"inline_keyboard": buttons},
             )
 
           elif data.startswith("adm_obj_"):
             if not is_admin:
               continue
-            obj_name = data.replace("adm_obj_", "")
-            info = objects_db.get(obj_name, {})
+            obj_id = int(data.replace("adm_obj_", ""))
+            info = objects_db.get(obj_id, {})
+            if not info:
+              continue
 
             buttons = [
                 [
                     {
                         "text": "⏳ В работе",
-                        "callback_data": f"set_{obj_name}_progress",
+                        "callback_data": f"set_{obj_id}_progress",
                     },
                     {
                         "text": "✅ Сделано",
-                        "callback_data": f"set_{obj_name}_done",
+                        "callback_data": f"set_{obj_id}_done",
                     },
                 ],
                 [
                     {
                         "text": "❌ Сбросить",
-                        "callback_data": f"set_{obj_name}_todo",
+                        "callback_data": f"set_{obj_id}_todo",
                     },
                     {
                         "text": "✏️ Изменить заметку",
-                        "callback_data": f"note_{obj_name}",
+                        "callback_data": f"note_{obj_id}",
                     },
                 ],
-                [{"text": "🗑 Удалить объект", "callback_data": f"del_{obj_name}"}],
+                [{"text": "🗑 Удалить объект", "callback_data": f"del_{obj_id}"}],
                 [
                     {
                         "text": "⬅️ К списку объектов",
@@ -380,7 +385,7 @@ def process_updates():
             edit_message(
                 chat_id,
                 message_id,
-                f"Объект: <b>{obj_name}</b>\nСтатус: {info.get('status')}\nЗаметка: <i>{info.get('note')}</i>\n\nВыберите действие:",
+                f"Объект №{obj_id}: <b>{info.get('name')}</b>\nСтатус: {info.get('status')}\nЗаметка: <i>{info.get('note')}</i>\n\nВыберите действие:",
                 reply_markup={"inline_keyboard": buttons},
             )
 
@@ -389,38 +394,38 @@ def process_updates():
               continue
             parts = data.split("_")
             action = parts[-1]
-            obj_name = "_".join(parts[1:-1])
+            obj_id = int(parts[1])
 
-            # Московское время (+3 часа к UTC)
             msk_time = datetime.utcnow() + timedelta(hours=3)
             current_time = msk_time.strftime("%d.%m.%Y в %H:%M")
 
             if action == "done":
-              db_update_status(obj_name, "✅ Сделано", current_time)
+              db_update_status(obj_id, "✅ Сделано", current_time)
             elif action == "progress":
-              db_update_status(obj_name, "🔄 В работе", "—")
+              db_update_status(obj_id, "🔄 В работе", "—")
             elif action == "todo":
-              db_update_status(obj_name, "❌ Не сделано", "—")
+              db_update_status(obj_id, "❌ Не сделано", "—")
 
             updated_db = db_get_all()
+            info = updated_db.get(obj_id, {})
             send_message(
                 chat_id,
-                f"Статус объекта <b>{obj_name}</b> изменен на:"
-                f" {updated_db[obj_name]['status']}",
+                f"Статус объекта №{obj_id} (<b>{info.get('name')}</b>) изменен"
+                f" на: {info.get('status')}",
             )
 
             buttons = []
-            for name in updated_db.keys():
+            for oid, inf in updated_db.items():
               icon = (
                   "❌"
-                  if "Не сделано" in updated_db[name]["status"]
-                  else ("🔄" if "В работе" in updated_db[name]["status"] else "✅")
+                  if "Не сделано" in inf["status"]
+                  else ("🔄" if "В работе" in inf["status"] else "✅")
               )
               buttons.append(
                   [
                       {
-                          "text": f"{icon} {name}",
-                          "callback_data": f"adm_obj_{name}",
+                          "text": f"{icon} №{oid}: {inf['name']}",
+                          "callback_data": f"adm_obj_{oid}",
                       }
                   ]
               )
@@ -436,37 +441,39 @@ def process_updates():
           elif data.startswith("note_"):
             if not is_admin:
               continue
-            obj_name = data.replace("note_", "")
-            user_states[user_id] = f"editing_note_{obj_name}"
+            obj_id = int(data.replace("note_", ""))
+            user_states[user_id] = f"editing_note_{obj_id}"
             send_message(
                 chat_id,
-                f"Введите новую заметку для объекта <b>{obj_name}</b> (или отправьте `-`, чтобы удалить заметку):",
+                f"Введите новую заметку для объекта №{obj_id} (или отправьте `-`, чтобы удалить заметку):",
             )
 
           elif data.startswith("del_"):
             if not is_admin:
               continue
-            obj_name = data.replace("del_", "")
-            db_delete_object(obj_name)
+            obj_id = int(data.replace("del_", ""))
+            db_delete_object(obj_id)
 
-            send_message(chat_id, f"🗑 Объект <b>{obj_name}</b> успешно удален.")
+            send_message(
+                chat_id, f"🗑 Объект №{obj_id} успешно удален из базы."
+            )
 
             updated_db = db_get_all()
             if not updated_db:
               send_message(chat_id, "📭 Список объектов пуст.")
               continue
             buttons = []
-            for name in updated_db.keys():
+            for oid, inf in updated_db.items():
               icon = (
                   "❌"
-                  if "Не сделано" in updated_db[name]["status"]
-                  else ("🔄" if "В работе" in updated_db[name]["status"] else "✅")
+                  if "Не сделано" in inf["status"]
+                  else ("🔄" if "В работе" in inf["status"] else "✅")
               )
               buttons.append(
                   [
                       {
-                          "text": f"{icon} {name}",
-                          "callback_data": f"adm_obj_{name}",
+                          "text": f"{icon} №{oid}: {inf['name']}",
+                      "callback_data": f"adm_obj_{oid}",
                       }
                   ]
               )
