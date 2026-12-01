@@ -508,3 +508,5 @@ def process_updates():
 
 if __name__ == "__main__":
   process_updates()
+  DATABASE_URL = "postgresql://postgres:ТВОЙ_ПАРОЛЬ@db.xcsecmxghcxfkhawnhmr.supabase.co:5432/postgres"
+
