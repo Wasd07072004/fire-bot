@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import os
 import threading
@@ -9,7 +10,7 @@ TOKEN = "9036430802:AAGKCu2zZiR6iRik3cuOr_xTNj8Zyj3oKnw"
 ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
-# Простая база данных в памяти
+# База данных объектов
 objects_db = {}
 
 
@@ -22,7 +23,7 @@ class DummyHandler(BaseHTTPRequestHandler):
     self.wfile.write(b"Bot is alive!")
 
   def log_message(self, format, *args):
-    pass  # отключаем лишние логи веб-сервера
+    pass
 
 
 def run_web_server():
@@ -31,11 +32,10 @@ def run_web_server():
   server.serve_forever()
 
 
-# Запускаем веб-сервер в отдельном потоке, чтобы занимать порт для Render
 threading.Thread(target=run_web_server, daemon=True).start()
 
 
-# --- ЛОГИКА ТЕЛЕГРАМ БОТА ---
+# --- ФУНКЦИИ TELEGRAM API ---
 def send_message(chat_id, text, reply_markup=None):
   data = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
   if reply_markup:
@@ -112,6 +112,7 @@ def process_updates():
               objects_db[text] = {
                   "status": "❌ Не сделано",
                   "user": user_name,
+                  "time": "—",
               }
               user_states[user_id] = None
               send_message(
@@ -167,7 +168,10 @@ def process_updates():
             else:
               text_msg = "<b>Список объектов ТО:</b>\n\n"
               for name, info in objects_db.items():
-                text_msg += f"• <b>{name}</b> — Статус: {info['status']} <i>(добавил: {info['user']})</i>\n"
+                time_info = (
+                    f" <i>({info['time']})</i>" if info["time"] != "—" else ""
+                )
+                text_msg += f"• <b>{name}</b> — Статус: {info['status']}{time_info}\n  ┗ <i>Добавил: {info['user']}</i>\n\n"
               send_message(
                   chat_id, text_msg, reply_markup=get_main_keyboard(is_admin)
               )
@@ -200,7 +204,7 @@ def process_updates():
             edit_message(
                 chat_id,
                 message_id,
-                "⚙️ <b>Панель управления:</b>\nВыберите объект, чтобы изменить его статус:",
+                "⚙️ <b>Панель управления:</b>\nВыберите объект, чтобы изменить статус или удалить его:",
                 reply_markup={"inline_keyboard": buttons},
             )
 
@@ -225,9 +229,13 @@ def process_updates():
                 ],
                 [
                     {
-                        "text": "❌ Сбросить (Не сделано)",
+                        "text": "❌ Сбросить",
                         "callback_data": f"set_{obj_name}_todo",
-                    }
+                    },
+                    {
+                        "text": "🗑 Удалить объект",
+                        "callback_data": f"del_{obj_name}",
+                    },
                 ],
                 [
                     {
@@ -239,7 +247,7 @@ def process_updates():
             edit_message(
                 chat_id,
                 message_id,
-                f"Объект: <b>{obj_name}</b>\nТекущий статус: {current_status}\n\nВыберите новый статус:",
+                f"Объект: <b>{obj_name}</b>\nТекущий статус: {current_status}\n\nВыберите действие:",
                 reply_markup={"inline_keyboard": buttons},
             )
 
@@ -250,17 +258,60 @@ def process_updates():
             action = parts[-1]
             obj_name = "_".join(parts[1:-1])
 
+            current_time = datetime.now().strftime("%d.%m.%Y в %H:%M")
+
             if action == "done":
               objects_db[obj_name]["status"] = "✅ Сделано"
+              objects_db[obj_name]["time"] = current_time
             elif action == "progress":
               objects_db[obj_name]["status"] = "🔄 В работе"
+              objects_db[obj_name]["time"] = "—"
             elif action == "todo":
               objects_db[obj_name]["status"] = "❌ Не сделано"
+              objects_db[obj_name]["time"] = "—"
 
             send_message(
                 chat_id,
                 f"Статус объекта <b>{obj_name}</b> изменен на: {objects_db[obj_name]['status']}",
             )
+            # Возвращаем админ-панель
+            buttons = []
+            for name in objects_db.keys():
+              icon = (
+                  "❌"
+                  if "Не сделано" in objects_db[name]["status"]
+                  else "🔄"
+              )
+              buttons.append(
+                  [
+                      {
+                          "text": f"{icon} {name}",
+                          "callback_data": f"adm_obj_{name}",
+                      }
+                  ]
+              )
+            buttons.append(
+                [{"text": "⬅️ Назад", "callback_data": "back_home"}]
+            )
+            send_message(
+                chat_id,
+                "⚙️ <b>Панель управления:</b>",
+                reply_markup={"inline_keyboard": buttons},
+            )
+
+          elif data.startswith("del_"):
+            if not is_admin:
+              continue
+            obj_name = data.replace("del_", "")
+            if obj_name in objects_db:
+              del objects_db[obj_name]
+
+            send_message(chat_id, f"🗑 Объект <b>{obj_name}</b> успешно удален.")
+            
+            # Возвращаем в панель управления
+            if not objects_db:
+              send_message(chat_id, "📭 Список объектов пуст.")
+              continue
             buttons = []
             for name in objects_db.keys():
               icon = (
