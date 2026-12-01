@@ -22,7 +22,7 @@ class DummyHandler(BaseHTTPRequestHandler):
     self.wfile.write(b"Bot is alive!")
 
   def log_message(self, format, *args):
-    pass  д  # отключаем лишние логи веб-сервера
+    pass # отключаем лишние логи веб-сервера
 
 
 def run_web_server():
