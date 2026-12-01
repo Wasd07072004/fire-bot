@@ -1,0 +1,7 @@
+services:
+  - type: worker
+    name: fire-bot
+    env: python
+    buildCommand: pip install -r requirements.txt
+    plan: free
+    startCommand: python bot.py
