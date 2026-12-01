@@ -1,31 +1,24 @@
 from datetime import datetime, timedelta
 import json
 import os
+import sqlite3
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import psycopg2  # Используем облачный PostgreSQL
 
 TOKEN = "9036430802:AAGKCu2zZiR6iRik3cuOr_xTNj8Zyj3oKnw"
 ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
-# Вставь сюда свою ссылку из Supabase (замени текст в кавычках)
-DATABASE_URL = "ТВОЯ_ССЫЛКА_ИЗ_SUPABASE"
 
-
-# --- ПОДКЛЮЧЕНИЕ К ОБЛАЧНОЙ БАЗЕ ДАННЫХ ---
-def get_db_connection():
-  return psycopg2.connect(DATABASE_URL, sslmode="require")
-
-
+# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite ---
 def init_db():
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute("""
         CREATE TABLE IF NOT EXISTS objects (
-            id SERIAL PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT,
             status TEXT,
             user TEXT,
@@ -34,67 +27,56 @@ def init_db():
         )
     """)
   conn.commit()
-  cursor.close()
   conn.close()
 
 
-try:
-  init_db()
-except Exception as e:
-  print(f"DB Init Error: {e}")
+init_db()
 
 
 def db_add_object(name, user_name, note=""):
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute(
-      "INSERT INTO objects (name, status, user, time, note) VALUES (%s, %s,"
-      " %s, %s, %s)",
+      "INSERT INTO objects (name, status, user, time, note) VALUES (?, ?, ?,"
+      " ?, ?)",
       (name, "❌ Не сделано", user_name, "—", note),
   )
   conn.commit()
-  cursor.close()
   conn.close()
 
 
 def db_update_status(obj_id, status, time_str):
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute(
-      "UPDATE objects SET status = %s, time = %s WHERE id = %s",
+      "UPDATE objects SET status = ?, time = ? WHERE id = ?",
       (status, time_str, obj_id),
   )
   conn.commit()
-  cursor.close()
   conn.close()
 
 
 def db_update_note(obj_id, note):
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
-  cursor.execute(
-      "UPDATE objects SET note = %s WHERE id = %s", (note, obj_id)
-  )
+  cursor.execute("UPDATE objects SET note = ? WHERE id = ?", (note, obj_id))
   conn.commit()
-  cursor.close()
   conn.close()
 
 
 def db_delete_object(obj_id):
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
-  cursor.execute("DELETE FROM objects WHERE id = %s", (obj_id,))
+  cursor.execute("DELETE FROM objects WHERE id = ?", (obj_id,))
   conn.commit()
-  cursor.close()
   conn.close()
 
 
 def db_get_all():
-  conn = get_db_connection()
+  conn = sqlite3.connect("objects.db")
   cursor = conn.cursor()
   cursor.execute("SELECT id, name, status, user, time, note FROM objects")
   rows = cursor.fetchall()
-  cursor.close()
   conn.close()
   result = {}
   for row in rows:
@@ -185,7 +167,7 @@ user_temp_data = {}
 
 def process_updates():
   offset = 0
-  print("Бот запущен с облачной базой данных PostgreSQL...")
+  print("Бот запущен и защищен от случайных команд...")
   while True:
     try:
       req = urllib.request.urlopen(
@@ -204,6 +186,7 @@ def process_updates():
           user_name = msg["from"].get("first_name", "Сотрудник")
           is_admin = user_id == ADMIN_ID
 
+          # Если пользователь написал команду /start, сбрасываем любой зависший ввод
           if text.startswith("/"):
             if text == "/start":
               user_states[user_id] = None
@@ -229,9 +212,9 @@ def process_updates():
               user_states[user_id] = "waiting_note"
               send_message(
                   chat_id,
-                  f"Объект: <b>{text}</b>.\nТеперь введите"
-                  " <b>заметку/примечание</b> (например: <i>ключ у вахтера</i>)"
-                  " или отправьте точку <b>-</b> если заметка не нужна:",
+                  f"Объект: <b>{text}</b>.\nТеперь введите <b>заметку/примечание</b>"
+                  " (например: <i>ключ у вахтера</i>) или отправьте точку"
+                  " <b>-</b> если заметка не нужна:",
               )
             continue
 
@@ -247,7 +230,7 @@ def process_updates():
 
               send_message(
                   chat_id,
-                  f"✅ Объект <b>{obj_name}</b> успешно добавлен в облачную базу!",
+                  f"✅ Объект <b>{obj_name}</b> успешно добавлен в базу!",
                   reply_markup=get_main_keyboard(is_admin),
               )
             continue
@@ -259,7 +242,7 @@ def process_updates():
             user_states[user_id] = None
             send_message(
                 chat_id,
-                "✅ Заметка успешно обновлена в облаке!",
+                "✅ Заметка успешно обновлена!",
                 reply_markup=get_main_keyboard(is_admin),
             )
             continue
@@ -463,14 +446,11 @@ def process_updates():
                 reply_markup={"inline_keyboard": buttons},
             )
 
-          elif data.startswith("psycopg2"):
-            pass
-
           elif data.startswith("note_"):
             if not is_admin:
               continue
             obj_id = int(data.replace("note_", ""))
-            user_states[user_id] = `editing_note_{obj_id}`
+            user_states[user_id] = f"editing_note_{obj_id}"
             send_message(
                 chat_id,
                 f"Введите новую заметку для объекта №{obj_id} (или отправьте `-`, чтобы удалить заметку):",
@@ -483,7 +463,7 @@ def process_updates():
             db_delete_object(obj_id)
 
             send_message(
-                chat_id, f"🗑 Объект №{obj_id} успешно удален из облака."
+                chat_id, f"🗑 Объект №{obj_id} успешно удален из базы."
             )
 
             updated_db = db_get_all()
