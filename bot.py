@@ -167,7 +167,6 @@ def process_updates():
       result = json.loads(req.read().decode("utf-8"))
 
       for update in result.get("result", []):
-        print("ПОЛУЧЕНО ОБНОВЛЕНИЕ:", update, flush=True)
         offset = update["update_id"] + 1
 
         if "message" in update:
@@ -247,7 +246,6 @@ def process_updates():
           message_id = callback["message"]["message_id"]
           user_id = callback["from"]["id"]
           is_admin = user_id == ADMIN_ID
-          print(f"НАЖАТИЕ КНОПКИ: {data}, пользователь: {user_id}")
 
           try:
             urllib.request.urlopen(
