@@ -1,94 +1,85 @@
 from datetime import datetime, timedelta
 import json
 import os
-import sqlite3
+import psycopg
+from psycopg.rows import dict_row
 import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-TOKEN = "9036430802:AAGKCu2zZiR6iRik3cuOr_xTNj8Zyj3oKnw"
+TOKEN = os.environ["BOT_TOKEN"]
+DATABASE_URL = os.environ["DATABASE_URL"]
 ADMIN_ID = 874647725
 URL = f"https://api.telegram.org/bot{TOKEN}/"
 
 
-# --- РАБОТА С БАЗОЙ ДАННЫХ SQLite ---
+# --- РАБОТА С БАЗОЙ ДАННЫХ NEON POSTGRESQL ---
+def get_db_connection():
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
 def init_db():
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute("""
-        CREATE TABLE IF NOT EXISTS objects (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            status TEXT,
-            user TEXT,
-            time TEXT,
-            note TEXT
-        )
-    """)
-  conn.commit()
-  conn.close()
-
-
-init_db()
+    with get_db_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS objects (
+                id BIGSERIAL PRIMARY KEY,
+                name TEXT,
+                status TEXT,
+                "user" TEXT,
+                "time" TEXT,
+                note TEXT
+            )
+        """)
 
 
 def db_add_object(name, user_name, note=""):
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute(
-      "INSERT INTO objects (name, status, user, time, note) VALUES (?, ?, ?,"
-      " ?, ?)",
-      (name, "❌ Не сделано", user_name, "—", note),
-  )
-  conn.commit()
-  conn.close()
+    with get_db_connection() as conn:
+        conn.execute(
+            'INSERT INTO objects (name, status, "user", "time", note) '
+            'VALUES (%s, %s, %s, %s, %s)',
+            (name, "❌ Не сделано", user_name, "—", note),
+        )
 
 
 def db_update_status(obj_id, status, time_str):
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute(
-      "UPDATE objects SET status = ?, time = ? WHERE id = ?",
-      (status, time_str, obj_id),
-  )
-  conn.commit()
-  conn.close()
+    with get_db_connection() as conn:
+        conn.execute(
+            'UPDATE objects SET status = %s, "time" = %s WHERE id = %s',
+            (status, time_str, obj_id),
+        )
 
 
 def db_update_note(obj_id, note):
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute("UPDATE objects SET note = ? WHERE id = ?", (note, obj_id))
-  conn.commit()
-  conn.close()
+    with get_db_connection() as conn:
+        conn.execute(
+            "UPDATE objects SET note = %s WHERE id = %s",
+            (note, obj_id),
+        )
 
 
 def db_delete_object(obj_id):
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute("DELETE FROM objects WHERE id = ?", (obj_id,))
-  conn.commit()
-  conn.close()
+    with get_db_connection() as conn:
+        conn.execute("DELETE FROM objects WHERE id = %s", (obj_id,))
 
 
 def db_get_all():
-  conn = sqlite3.connect("objects.db")
-  cursor = conn.cursor()
-  cursor.execute("SELECT id, name, status, user, time, note FROM objects")
-  rows = cursor.fetchall()
-  conn.close()
-  result = {}
-  for row in rows:
-    obj_id = row[0]
-    result[obj_id] = {
-        "name": row[1],
-        "status": row[2],
-        "user": row[3],
-        "time": row[4],
-        "note": row[5] if row[5] else "—",
-    }
-  return result
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            'SELECT id, name, status, "user", "time", note FROM objects ORDER BY id'
+        ).fetchall()
+
+    result = {}
+    for row in rows:
+        obj_id = row["id"]
+        result[obj_id] = {
+            "name": row["name"],
+            "status": row["status"],
+            "user": row["user"],
+            "time": row["time"],
+            "note": row["note"] if row["note"] else "—",
+        }
+    return result
 
 
 # --- ФЕЙКОВЫЙ ВЕБ-СЕРВЕР ДЛЯ RENDER ---
