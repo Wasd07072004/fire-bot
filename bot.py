@@ -167,6 +167,7 @@ def process_updates():
       result = json.loads(req.read().decode("utf-8"))
 
       for update in result.get("result", []):
+          print("ПОЛУЧЕНО ОБНОВЛЕНИЕ:", update)
         offset = update["update_id"] + 1
 
         if "message" in update:
