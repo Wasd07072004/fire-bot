@@ -500,4 +500,5 @@ def process_updates():
 
 
 if __name__ == "__main__":
-  process_updates()
+    init_db()
+    process_updates()
